@@ -510,6 +510,8 @@
         uniform vec2 uRes;
         uniform float uTime;
         uniform float uAurora;
+        uniform vec4 uMeteorPos[3];
+        uniform vec4 uMeteorParam[3];
 
         float hash21(vec2 p) {
           p = fract(p * vec2(123.34, 456.21));
@@ -621,16 +623,63 @@
           return sky + aurora * (aurAmt * unfurlSweep);
         }
 
+        vec3 renderShootingStars(vec2 uv, float aspect, float t) {
+          vec3 colSum = vec3(0.0);
+          for (int i = 0; i < 3; i++) {
+            vec4 pos = uMeteorPos[i];
+            vec4 par = uMeteorParam[i];
+            float alpha = par.x;
+            if (alpha <= 0.001) continue;
+
+            float tailLen = par.y;
+            float thick = par.z;
+            float tint = par.w;
+
+            vec2 dir = pos.zw;
+            vec2 p = vec2((uv.x - pos.x) * aspect, uv.y - pos.y);
+            float along = dot(p, dir);
+            float perp = length(p - dir * along);
+
+            // Tail extends behind head (along <= 0)
+            float u = clamp(-along / max(0.001, tailLen), 0.0, 1.0);
+            float inRange = smoothstep(0.012, -0.003, along) * smoothstep(1.0, 0.85, u);
+            float w = thick * mix(1.0, 0.14, u);
+            float tailFade = pow(1.0 - u, 2.15) * inRange;
+
+            float streakCore = exp(-(perp * perp) / max(1e-7, w * w * 0.22));
+            float streakGlow = exp(-perp / max(1e-5, w * 2.4)) * 0.45;
+            float shimmer = 0.84 + 0.16 * sin(t * 28.0 + u * 18.0 + float(i) * 4.1);
+
+            float headDist = length(p);
+            float headCore = exp(-(headDist * headDist) / max(1e-7, thick * thick * 1.1)) * 1.45;
+            float headHalo = exp(-headDist / max(1e-5, thick * 3.4)) * 0.72;
+
+            vec3 iceBlue = vec3(0.76, 0.92, 1.00);
+            vec3 sakura  = vec3(1.00, 0.76, 0.92);
+            vec3 champ   = vec3(1.00, 0.90, 0.68);
+            vec3 tailCol = tint < 0.5
+              ? mix(iceBlue, sakura, tint * 2.0)
+              : mix(sakura, champ, (tint - 0.5) * 2.0);
+            vec3 coreCol = vec3(1.0, 0.98, 1.0);
+
+            vec3 mCol = (tailCol * streakGlow + coreCol * streakCore) * tailFade * shimmer
+                      + coreCol * headCore + tailCol * headHalo;
+            colSum += mCol * alpha;
+          }
+          return colSum;
+        }
+
         void main() {
           vec3 scene = texture2D(uScene, vUv).rgb;
           vec3 b1 = texture2D(uBloomTight, vUv).rgb;
           vec3 b2 = texture2D(uBloomWide, vUv).rgb;
 
-          // Warm optical bloom: preserves both pastel sakura pink AND radiant 24K golden highlights
+          // Optical bloom: preserves lush emerald Christmas pine green AND radiant 24K golden highlights
           vec3 rawBloom = b1 * 0.85 + b2 * 1.15;
-          float goldHint = clamp((rawBloom.g - rawBloom.b) * 2.2, 0.0, 1.0);
-          vec3 bloomTint = mix(vec3(1.04, 0.78, 0.91), vec3(1.08, 0.92, 0.50), goldHint);
-          // Preserve deep jewel saturation on high-chroma tree ornaments against spilled neighbor pink bloom
+          float greenHint = clamp((rawBloom.g - max(rawBloom.r, rawBloom.b) * 0.85) * 2.2, 0.0, 1.0);
+          float goldHint = clamp((rawBloom.r - rawBloom.b) * 1.8 * (1.0 - greenHint * 0.6), 0.0, 1.0);
+          vec3 bloomTint = mix(vec3(0.84, 1.05, 0.90), vec3(1.08, 0.92, 0.50), goldHint);
+          // Preserve deep jewel saturation on high-chroma tree ornaments against spilled neighbor bloom
           float scenePeak = max(scene.r, max(scene.g, scene.b));
           float sceneMin  = min(scene.r, min(scene.g, scene.b));
           float sceneSat  = (scenePeak - sceneMin) / max(0.001, scenePeak);
@@ -639,17 +688,18 @@
           vec3 bloom = rawBloom * bloomTint;
           vec3 hdr = scene + bloom * (1.0 - jewelMask * 0.68);
 
-          // Smooth highlight rolloff preserving pastel pink in boughs & warm gold in star topper
-          vec3 rolloff = mix(vec3(0.24, 0.32, 0.27), vec3(0.22, 0.25, 0.34), goldHint);
+          // Smooth highlight rolloff preserving crisp pine green in boughs & warm gold in star topper
+          vec3 rolloff = mix(vec3(0.30, 0.22, 0.28), vec3(0.22, 0.25, 0.34), goldHint);
           vec3 mapped = hdr / (vec3(1.0) + hdr * rolloff);
-          // Hot core lift: pearl-pink for sakura boughs, blazing sun-gold for golden star (suppressed on deep jewel ornaments)
+          // Hot core lift: frosted mint-white for pine boughs, blazing sun-gold for golden star (suppressed on deep jewel ornaments)
           float peak = max(hdr.r, max(hdr.g, hdr.b));
-          vec3 hotCore = mix(vec3(1.0, 0.96, 0.985), vec3(1.0, 0.965, 0.78), clamp((hdr.g - hdr.b) * 1.6, 0.0, 1.0));
+          vec3 hotCore = mix(vec3(0.92, 1.0, 0.95), vec3(1.0, 0.965, 0.78), goldHint);
           float coreLift = clamp((peak - 1.55) * 0.28, 0.0, 0.68) * (1.0 - jewelMask * 0.90);
           mapped = mix(mapped, hotCore, coreLift);
 
           float aspect = uRes.x / max(1.0, uRes.y);
           vec3 bg = renderAuroraSky(vUv, aspect, uTime, uAurora);
+          bg += renderShootingStars(vUv, aspect, uTime) * smoothstep(0.05, 0.65, uAurora);
 
           // Composite snowy winter hills, pine forests & cozy glowing cottages (premultiplied RGBA)
           float vilAmt = smoothstep(0.05, 0.92, uAurora);
@@ -739,7 +789,9 @@
           uVillage: gl.getUniformLocation(compProg, 'uVillage'),
           uRes: gl.getUniformLocation(compProg, 'uRes'),
           uTime: gl.getUniformLocation(compProg, 'uTime'),
-          uAurora: gl.getUniformLocation(compProg, 'uAurora')
+          uAurora: gl.getUniformLocation(compProg, 'uAurora'),
+          uMeteorPos: gl.getUniformLocation(compProg, 'uMeteorPos'),
+          uMeteorParam: gl.getUniformLocation(compProg, 'uMeteorParam')
         };
 
         particleVBO = gl.createBuffer();
@@ -1682,28 +1734,28 @@
           nZ[i] = Math.sin(nebAng) * nebR * 0.85;
           nY[i] = -6 + gaussRand() * (20 * (1 - 0.35 * (nebR / 200)));
 
-          // Frosted silver-white outer needle tips + rich sculpted sakura-rose recesses
+          // Frosted snow-dusted outer needle tips + rich sculpted emerald Christmas pine boughs
           const cPick = Math.random();
           if (tipFactor > 0.64 && cPick < 0.78) {
-            // Crisp frosted pearl-white outer pine needles
-            pColR[i] = 1.00;
-            pColG[i] = rand(0.92, 1.00);
-            pColB[i] = rand(0.96, 1.00);
+            // Crisp frosted snow-white & mint-tinted outer pine needles
+            pColR[i] = rand(0.84, 0.96);
+            pColG[i] = rand(0.95, 1.00);
+            pColB[i] = rand(0.90, 1.00);
             pAlpha[i] = rand(0.22, 0.44);
             pSize[i]  = rand(2.3, 4.2);
           } else if (cPick < 0.64) {
-            // Soft sakura pink mid-boughs
-            pColR[i] = 1.00;
-            pColG[i] = rand(0.56, 0.76);
-            pColB[i] = rand(0.74, 0.89);
-            pAlpha[i] = rand(0.13, 0.27);
+            // Lush emerald Christmas pine mid-boughs
+            pColR[i] = rand(0.14, 0.30);
+            pColG[i] = rand(0.68, 0.90);
+            pColB[i] = rand(0.32, 0.52);
+            pAlpha[i] = rand(0.14, 0.28);
             pSize[i]  = rand(2.7, 5.0);
           } else {
-            // Deep rose-pink inner tier shadow & glow
-            pColR[i] = 0.98;
-            pColG[i] = rand(0.34, 0.52);
-            pColB[i] = rand(0.58, 0.75);
-            pAlpha[i] = rand(0.11, 0.23);
+            // Deep evergreen forest inner tier shadow & glow
+            pColR[i] = rand(0.05, 0.14);
+            pColG[i] = rand(0.38, 0.58);
+            pColB[i] = rand(0.18, 0.34);
+            pAlpha[i] = rand(0.12, 0.24);
             pSize[i]  = rand(3.0, 5.6);
           }
           pPhase[i] = Math.random() * TAU;
@@ -1766,14 +1818,14 @@
 
           if (isCore) {
             rbColR[i] = 1.00;
-            rbColG[i] = rand(0.90, 0.98);
-            rbColB[i] = rand(0.95, 1.00);
+            rbColG[i] = rand(0.94, 1.00);
+            rbColB[i] = rand(0.86, 0.96);
             rbAlpha[i] = rand(0.46, 0.78);
             rbSize[i] = rand(3.2, 5.8);
           } else {
             rbColR[i] = 1.00;
-            rbColG[i] = rand(0.52, 0.74);
-            rbColB[i] = rand(0.74, 0.90);
+            rbColG[i] = rand(0.78, 0.90);
+            rbColB[i] = rand(0.50, 0.72);
             rbAlpha[i] = rand(0.26, 0.50);
             rbSize[i] = rand(3.4, 6.4);
           }
@@ -2864,11 +2916,260 @@
       window.addEventListener('pointerup', () => { dragging = false; });
       window.addEventListener('pointercancel', () => { dragging = false; });
 
+      const METEOR_MAX = 3;
+      const meteors = Array.from({ length: METEOR_MAX }, () => ({
+        active: false,
+        x0: 0, y0: 0,
+        vx: 0, vy: 0,
+        dx: 1, dy: 0,
+        age: 0, dur: 1,
+        tailLen: 0.18,
+        thick: 0.0018,
+        tint: 0.2
+      }));
+      const meteorPosArr = new Float32Array(METEOR_MAX * 4);
+      const meteorParamArr = new Float32Array(METEOR_MAX * 4);
+      let nextMeteorTimer = 1.6;
+
+      function spawnMeteor() {
+        const slot = meteors.find(m => !m.active);
+        if (!slot) return;
+        const angle = rand(0.38, 0.65); // single direction: top-left to bottom-right
+        const speed = rand(0.42, 0.78);
+        const dirX = Math.cos(angle);
+        const dirY = -Math.sin(angle);
+
+        slot.active = true;
+        slot.x0 = rand(0.06, 0.62);
+        slot.y0 = rand(0.60, 0.95);
+        slot.dx = dirX;
+        slot.dy = dirY;
+        slot.vx = dirX * speed;
+        slot.vy = dirY * speed;
+        slot.age = 0;
+        slot.dur = rand(0.65, 1.20);
+        slot.tailLen = rand(0.13, 0.25);
+        slot.thick = rand(0.0014, 0.0023);
+        slot.tint = Math.random();
+      }
+
+      function updateMeteors(dt, sec, aspect) {
+        if (sec > 5.5) {
+          nextMeteorTimer -= dt;
+          if (nextMeteorTimer <= 0) {
+            spawnMeteor();
+            nextMeteorTimer = rand(1.8, 5.2);
+          }
+        }
+        const invAspect = 1 / Math.max(0.35, aspect);
+        for (let i = 0; i < METEOR_MAX; i++) {
+          const m = meteors[i];
+          const base = i * 4;
+          if (!m.active) {
+            meteorParamArr[base] = 0;
+            continue;
+          }
+          m.age += dt;
+          if (m.age >= m.dur) {
+            m.active = false;
+            meteorParamArr[base] = 0;
+            continue;
+          }
+          const p = m.age / m.dur;
+          const fade = smoothstep(0.0, 0.14, p) * (1 - smoothstep(0.58, 1.0, p));
+          meteorPosArr[base]     = m.x0 + m.vx * m.age * invAspect;
+          meteorPosArr[base + 1] = m.y0 + m.vy * m.age;
+          meteorPosArr[base + 2] = m.dx;
+          meteorPosArr[base + 3] = m.dy;
+
+          meteorParamArr[base]     = fade * 1.15;
+          meteorParamArr[base + 1] = m.tailLen * (0.65 + 0.35 * smoothstep(0.0, 0.25, p));
+          meteorParamArr[base + 2] = m.thick;
+          meteorParamArr[base + 3] = m.tint;
+        }
+      }
+
+      const FIREWORK_MAX = 2;
+      const FIREWORK_PALETTES = [
+        [255, 224, 145], // warm champagne gold
+        [255, 178, 218], // pastel sakura pink
+        [152, 244, 222], // aurora aqua
+        [255, 242, 250]  // pearl white
+      ];
+      const fireworks = [];
+      let nextFireworkTimer = 2.4;
+
+      function spawnFirework() {
+        if (fireworks.length >= FIREWORK_MAX) return;
+        const xNorm = rand(0.06, 0.94);
+        let groundYNorm;
+        let peakYNorm;
+
+        if (isPortrait) {
+          groundYNorm = rand(0.56, 0.62);
+          peakYNorm = rand(0.12, 0.32);
+        } else {
+          groundYNorm = rand(0.80, 0.92);
+          peakYNorm = rand(0.12, 0.36);
+        }
+
+        const sx = xNorm * W;
+        const sy = groundYNorm * H;
+        const ty = peakYNorm * H;
+        const flightDur = rand(1.35, 1.75);
+        const g = H * 0.22;
+        const vx = rand(-W * 0.045, W * 0.045);
+        const vy = (ty - sy - 0.5 * g * flightDur * flightDur) / flightDur;
+        const col = FIREWORK_PALETTES[Math.floor(Math.random() * FIREWORK_PALETTES.length)];
+
+        fireworks.push({
+          phase: 'rocket',
+          x: sx,
+          y: sy,
+          vx,
+          vy,
+          g,
+          age: 0,
+          flightDur,
+          col,
+          trail: [],
+          sparks: []
+        });
+      }
+
+      function burstFirework(fw) {
+        fw.phase = 'burst';
+        fw.age = 0;
+        const count = Math.floor(rand(44, 62));
+        const baseSpeed = Math.min(W, H) * rand(0.20, 0.30);
+        const secondCol = FIREWORK_PALETTES[Math.floor(Math.random() * FIREWORK_PALETTES.length)];
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * TAU + rand(-0.10, 0.10);
+          const spd = baseSpeed * rand(0.38, 1.06);
+          const useAlt = i % 3 === 0;
+          fw.sparks.push({
+            x: fw.x,
+            y: fw.y,
+            px: fw.x,
+            py: fw.y,
+            vx: Math.cos(ang) * spd,
+            vy: Math.sin(ang) * spd,
+            life: rand(1.25, 1.85),
+            age: 0,
+            size: rand(1.3, 2.4),
+            col: useAlt ? secondCol : fw.col,
+            phase: rand(0, TAU)
+          });
+        }
+      }
+
+      function updateAndDrawFireworks(ctx2d, dt, sec) {
+        if (sec > 8.6) {
+          nextFireworkTimer -= dt;
+          if (nextFireworkTimer <= 0) {
+            spawnFirework();
+            nextFireworkTimer = 3.0;
+          }
+        }
+        if (fireworks.length === 0) return;
+
+        ctx2d.save();
+        ctx2d.globalCompositeOperation = 'lighter';
+        ctx2d.lineCap = 'round';
+
+        for (let i = fireworks.length - 1; i >= 0; i--) {
+          const fw = fireworks[i];
+          if (fw.phase === 'rocket') {
+            fw.age += dt;
+            fw.trail.push({ x: fw.x, y: fw.y });
+            if (fw.trail.length > 10) fw.trail.shift();
+
+            fw.x += fw.vx * dt;
+            fw.y += fw.vy * dt + 0.5 * fw.g * dt * dt;
+            fw.vy += fw.g * dt;
+
+            const [r, g, b] = fw.col;
+            for (let t = 1; t < fw.trail.length; t++) {
+              const f = t / fw.trail.length;
+              ctx2d.beginPath();
+              ctx2d.moveTo(fw.trail[t - 1].x, fw.trail[t - 1].y);
+              ctx2d.lineTo(fw.trail[t].x, fw.trail[t].y);
+              ctx2d.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(f * 0.42).toFixed(3)})`;
+              ctx2d.lineWidth = 1.2 * f;
+              ctx2d.stroke();
+            }
+
+            // Soft glowing rocket head
+            const rg = ctx2d.createRadialGradient(fw.x, fw.y, 0, fw.x, fw.y, 6);
+            rg.addColorStop(0, 'rgba(255, 252, 245, 0.90)');
+            rg.addColorStop(0.4, `rgba(${r}, ${g}, ${b}, 0.45)`);
+            rg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx2d.fillStyle = rg;
+            ctx2d.beginPath();
+            ctx2d.arc(fw.x, fw.y, 6, 0, TAU);
+            ctx2d.fill();
+
+            if (fw.age >= fw.flightDur || fw.vy >= 0) {
+              burstFirework(fw);
+            }
+          } else {
+            let alive = 0;
+            const sparkG = H * 0.11;
+            const drag = Math.exp(-dt * 1.55);
+
+            for (let s = 0; s < fw.sparks.length; s++) {
+              const sp = fw.sparks[s];
+              sp.age += dt;
+              if (sp.age >= sp.life) continue;
+              alive++;
+
+              sp.px = sp.x;
+              sp.py = sp.y;
+              sp.vx *= drag;
+              sp.vy = sp.vy * drag + sparkG * dt;
+              sp.x += sp.vx * dt;
+              sp.y += sp.vy * dt;
+
+              const p = sp.age / sp.life;
+              const fade = (1 - smoothstep(0.30, 1.0, p)) * 0.72;
+              const tw = 0.72 + 0.28 * Math.sin(sec * 16 + sp.phase);
+              const a = fade * tw;
+              const [r, g, b] = sp.col;
+
+              ctx2d.beginPath();
+              ctx2d.moveTo(sp.px, sp.py);
+              ctx2d.lineTo(sp.x, sp.y);
+              ctx2d.strokeStyle = `rgba(${r}, ${g}, ${b}, ${(a * 0.78).toFixed(3)})`;
+              ctx2d.lineWidth = sp.size * (1 - 0.45 * p);
+              ctx2d.stroke();
+
+              ctx2d.fillStyle = `rgba(255, 250, 252, ${(a * 0.85).toFixed(3)})`;
+              ctx2d.beginPath();
+              ctx2d.arc(sp.x, sp.y, sp.size * 0.55, 0, TAU);
+              ctx2d.fill();
+            }
+
+            if (alive === 0) {
+              fireworks.splice(i, 1);
+            }
+          }
+        }
+
+        ctx2d.restore();
+      }
+
       function restartTimeline() {
         startTime = performance.now();
         yaw = 0.20;
         dragYaw = 0;
         yawVel = 0;
+        for (let i = 0; i < METEOR_MAX; i++) {
+          meteors[i].active = false;
+          meteorParamArr[i * 4] = 0;
+        }
+        nextMeteorTimer = rand(1.4, 2.8);
+        fireworks.length = 0;
+        nextFireworkTimer = rand(1.8, 3.5);
       }
 
       window.addEventListener('keydown', (e) => {
@@ -2882,6 +3183,110 @@
         restartTimeline();
       });
       replayBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+      const SUMMIT_STREAKS = Array.from({ length: 64 }, () => {
+        const ang = rand(-Math.PI * 0.94, -Math.PI * 0.06); // shoot upward & spread across sky
+        return {
+          ang,
+          spd: rand(0.32, 0.95),
+          len: rand(0.04, 0.11),
+          size: rand(1.4, 3.0),
+          gold: Math.random() < 0.45,
+          phase: rand(0, TAU)
+        };
+      });
+
+      function drawSummitBurst(ctx2d, sec, cx, cy, scale) {
+        // 10.05s -> 10.62s: light ribbon gathers & condenses at tree summit
+        // 10.62s -> 12.40s: bursts & shoots upward into the night sky, triggering snowfall
+        if (sec < 10.05 || sec > 12.45) return;
+        const sp = project3D(0, HEART_CY, 0, 1, 0, cx, cy, scale);
+        const sx = sp.x;
+        const sy = sp.y;
+        const baseUnit = Math.min(W, H);
+
+        ctx2d.save();
+        ctx2d.globalCompositeOperation = 'lighter';
+        ctx2d.lineCap = 'round';
+
+        // Phase 1: Gathering energy at summit (10.05s -> 10.65s)
+        if (sec <= 10.75) {
+          const gP = clamp((sec - 10.05) / 0.57, 0, 1);
+          const gFade = sec < 10.62 ? easeOutCubic(gP) : 1 - smoothstep(10.62, 10.75, sec);
+          const gatherR = lerp(46, 7, easeInOutCubic(gP)) * sp.depth * scale;
+
+          // Converging light rays pulling inward to the summit
+          for (let k = 0; k < 14; k++) {
+            const a = (k / 14) * TAU + sec * 1.8;
+            const rOuter = gatherR * (1.2 + 0.35 * Math.sin(k * 2.3));
+            const rInner = gatherR * 0.18;
+            ctx2d.beginPath();
+            ctx2d.moveTo(sx + Math.cos(a) * rOuter, sy + Math.sin(a) * rOuter);
+            ctx2d.lineTo(sx + Math.cos(a) * rInner, sy + Math.sin(a) * rInner);
+            ctx2d.strokeStyle = `rgba(255, 240, 195, ${(0.55 * gFade).toFixed(3)})`;
+            ctx2d.lineWidth = 1.6 * sp.depth * scale;
+            ctx2d.stroke();
+          }
+
+          // Intense condensing core orb
+          const coreR = lerp(12, 34, gP) * sp.depth * scale;
+          const cg = ctx2d.createRadialGradient(sx, sy, 0, sx, sy, coreR);
+          cg.addColorStop(0.0, `rgba(255, 255, 250, ${(0.95 * gFade).toFixed(3)})`);
+          cg.addColorStop(0.35, `rgba(255, 224, 130, ${(0.62 * gFade).toFixed(3)})`);
+          cg.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+          ctx2d.fillStyle = cg;
+          ctx2d.beginPath();
+          ctx2d.arc(sx, sy, coreR, 0, TAU);
+          ctx2d.fill();
+        }
+
+        // Phase 2: Shooting upward & spreading across the sky (10.62s -> 12.40s)
+        if (sec >= 10.62) {
+          const bT = clamp((sec - 10.62) / 1.78, 0, 1);
+          const bEase = easeOutQuart(bT);
+          const bFade = (1 - smoothstep(0.38, 1.0, bT));
+
+          // Expanding shockwave halo
+          const waveR = lerp(8, baseUnit * 0.42, bEase);
+          const wg = ctx2d.createRadialGradient(sx, sy, waveR * 0.45, sx, sy, waveR);
+          wg.addColorStop(0.0, 'rgba(0, 0, 0, 0)');
+          wg.addColorStop(0.75, `rgba(210, 248, 232, ${(0.22 * bFade).toFixed(3)})`);
+          wg.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+          ctx2d.fillStyle = wg;
+          ctx2d.beginPath();
+          ctx2d.arc(sx, sy, waveR, 0, TAU);
+          ctx2d.fill();
+
+          // Upward shooting light streaks fanning into the sky
+          for (let i = 0; i < SUMMIT_STREAKS.length; i++) {
+            const st = SUMMIT_STREAKS[i];
+            const dist = baseUnit * st.spd * bEase;
+            const tailDist = Math.max(0, dist - baseUnit * st.len * (1 - 0.5 * bT));
+            const x1 = sx + Math.cos(st.ang) * tailDist;
+            const y1 = sy + Math.sin(st.ang) * tailDist;
+            const x2 = sx + Math.cos(st.ang) * dist;
+            const y2 = sy + Math.sin(st.ang) * dist;
+            const tw = 0.72 + 0.28 * Math.sin(sec * 18 + st.phase);
+            const a = bFade * tw;
+
+            ctx2d.beginPath();
+            ctx2d.moveTo(x1, y1);
+            ctx2d.lineTo(x2, y2);
+            ctx2d.strokeStyle = st.gold
+              ? `rgba(255, 224, 138, ${(0.78 * a).toFixed(3)})`
+              : `rgba(220, 255, 242, ${(0.78 * a).toFixed(3)})`;
+            ctx2d.lineWidth = st.size * (1 - 0.4 * bT);
+            ctx2d.stroke();
+
+            ctx2d.fillStyle = `rgba(255, 255, 252, ${(0.90 * a).toFixed(3)})`;
+            ctx2d.beginPath();
+            ctx2d.arc(x2, y2, st.size * 0.65, 0, TAU);
+            ctx2d.fill();
+          }
+        }
+
+        ctx2d.restore();
+      }
 
       let prevNow = performance.now();
 
@@ -2907,7 +3312,7 @@
         const toRings  = easeInOutCubic(clamp((sec - 5.05) / 0.88, 0, 1));
         const blossomWave = clamp((sec - 5.65) / 2.55, 0, 1);
 
-        const snowAppear   = smoothstep(5.4, 7.0, sec);
+        const snowAppear   = smoothstep(10.65, 12.20, sec);
         const groundAppear = smoothstep(5.7, 7.4, sec);
         const baseGiftAlpha = smoothstep(5.8, 7.0, sec);
 
@@ -3172,17 +3577,17 @@
           );
         }
 
-        // E. 1,100 Crisp Pure-White Snow & Night Stars
+        // E. 1,100 Crisp Pure-White Snow & Night Stars (starts falling once summit burst shoots skyward)
         for (let i = 0; i < SNOW_N; i++) {
+          if (snowAppear <= 0.002) {
+            writePoint(ptr++, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
+            continue;
+          }
           snY[i] += snVY[i] * dt;
           snX[i] += Math.sin(sec * 0.7 + snPhase[i]) * 4.5 * dt;
           if (snY[i] > 680) {
             snY[i] = -520;
             snX[i] = rand(-660, 660);
-          }
-          if (snowAppear <= 0.002) {
-            writePoint(ptr++, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0);
-            continue;
           }
           const tw = 0.70 + 0.30 * Math.sin(sec * 2.1 + snPhase[i]);
           writePoint(
@@ -3398,9 +3803,12 @@
 
           // Keep pure dark night during gift box & spiral flight; gradually unfurl aurora as tree starts forming (5.05s -> 8.85s)
           const auroraAmt = smoothstep(5.05, 8.85, sec);
+          updateMeteors(dt, sec, W / Math.max(1, H));
           gl.uniform2f(compLoc.uRes, W, H);
           gl.uniform1f(compLoc.uTime, sec % 3600);
           gl.uniform1f(compLoc.uAurora, auroraAmt);
+          gl.uniform4fv(compLoc.uMeteorPos, meteorPosArr);
+          gl.uniform4fv(compLoc.uMeteorParam, meteorParamArr);
 
           gl.bindBuffer(gl.ARRAY_BUFFER, quadVBO);
           gl.enableVertexAttribArray(compLoc.aQuad);
@@ -3413,6 +3821,9 @@
         // ---------------------------------------------------------------------
         hudCtx.clearRect(0, 0, W, H);
 
+        // Subtle sparse fireworks launching from the ground into the night sky
+        updateAndDrawFireworks(hudCtx, dt, sec);
+
         // Soft sakura floor glow beneath the tree trunk roots & miniature base gift box
         const reflAlpha = smoothstep(5.2, 7.0, sec);
         if (reflAlpha > 0.005) {
@@ -3424,9 +3835,9 @@
           hudCtx.translate(baseP.x, baseP.y);
           hudCtx.scale(1, rh / rw);
           const rg = hudCtx.createRadialGradient(0, 0, 0, 0, 0, rw);
-          rg.addColorStop(0.0, `rgba(255, 190, 165, ${(0.24 * reflAlpha).toFixed(3)})`);
-          rg.addColorStop(0.22, `rgba(255, 175, 218, ${(0.24 * reflAlpha).toFixed(3)})`);
-          rg.addColorStop(0.55, `rgba(230, 105, 172, ${(0.10 * reflAlpha).toFixed(3)})`);
+          rg.addColorStop(0.0, `rgba(210, 245, 220, ${(0.22 * reflAlpha).toFixed(3)})`);
+          rg.addColorStop(0.22, `rgba(110, 225, 165, ${(0.22 * reflAlpha).toFixed(3)})`);
+          rg.addColorStop(0.55, `rgba(45, 165, 115, ${(0.10 * reflAlpha).toFixed(3)})`);
           rg.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
           hudCtx.fillStyle = rg;
           hudCtx.beginPath();
@@ -3434,6 +3845,9 @@
           hudCtx.fill();
           hudCtx.restore();
         }
+
+        // Light beam gathers at tree summit and shoots skyward right as snow begins falling
+        drawSummitBurst(hudCtx, sec, cx, cy, scale);
 
         // Warm golden Bethlehem starlight halo & slender optical cross-flare on the star topper
         const starFlareAlpha = smoothstep(0.18, 0.95, heartProg);
