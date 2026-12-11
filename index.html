@@ -2151,7 +2151,7 @@
             const shell = rand(0.76, 1.0);
 
             const diffuse = clamp(nx * LIGHT_DIR[0] + ny * LIGHT_DIR[1] + nz * LIGHT_DIR[2], 0, 1);
-            const shade = 0.26 + 0.82 * Math.pow(diffuse, 0.85);
+            const shade = 0.34 + 0.84 * Math.pow(diffuse, 0.82);
             pts.push({
               kind: 0,
               dx: nx * R * shell,
@@ -2160,8 +2160,8 @@
               r: clamp(col[0] * shade, 0, 1),
               g: clamp(col[1] * shade, 0, 1),
               b: clamp(col[2] * shade, 0, 1),
-              a: rand(0.56, 0.72),
-              sz: rand(2.8, 4.4)
+              a: rand(0.80, 0.95),
+              sz: rand(3.2, 4.8)
             });
           }
 
@@ -2172,9 +2172,9 @@
               dx: 0,
               dy: -R - (cIdx === 0 ? 0.9 : 2.4),
               dz: 0,
-              r: 0.96, g: 0.68, b: 0.08,
-              a: 0.68,
-              sz: 2.7
+              r: 0.98, g: 0.72, b: 0.10,
+              a: 0.90,
+              sz: 3.1
             });
           }
 
@@ -2188,8 +2188,8 @@
             dy: LIGHT_DIR[1] * R * 0.58,
             dz: LIGHT_DIR[2] * R * 0.68,
             r: 1.0, g: 0.97, b: 0.99,
-            a: 0.68,
-            sz: R * 0.62
+            a: 0.86,
+            sz: R * 0.68
           });
 
           for (let j = 0; j < BAUBLE_PTS; j++, k++) {
@@ -2254,10 +2254,10 @@
             oDY[k] = ly;
             oDZ[k] = tz * lx;
             oColR[k] = 1.0;
-            oColG[k] = j < 8 ? 0.82 : rand(0.62, 0.76);
-            oColB[k] = j < 8 ? 0.16 : rand(0.02, 0.10);
-            oAlpha[k] = j < 24 ? rand(0.55, 0.70) : rand(0.62, 0.74);
-            oSize[k] = j < 24 ? rand(2.8, 4.0) : rand(2.4, 3.4);
+            oColG[k] = j < 8 ? 0.84 : rand(0.65, 0.79);
+            oColB[k] = j < 8 ? 0.18 : rand(0.03, 0.12);
+            oAlpha[k] = j < 24 ? rand(0.80, 0.94) : rand(0.84, 0.96);
+            oSize[k] = j < 24 ? rand(3.2, 4.5) : rand(2.8, 3.8);
           }
         }
 
@@ -2287,8 +2287,8 @@
           oColR[k] = col[0];
           oColG[k] = col[1];
           oColB[k] = col[2];
-          oAlpha[k] = rand(0.60, 0.74);
-          oSize[k] = rand(4.0, 5.8);
+          oAlpha[k] = rand(0.84, 0.96);
+          oSize[k] = rand(4.5, 6.4);
           oPhase[k] = Math.random() * TAU;
         }
       }
